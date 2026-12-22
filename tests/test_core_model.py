@@ -330,3 +330,30 @@ def test_bounded_iterator_examines_at_most_the_cap():
 def test_max_document_bytes_is_gone():
     # The dead/misleading byte cap was removed; no field claims a byte limit.
     assert not hasattr(Limits(), "max_document_bytes")
+
+
+# --- Collector notes merged into the result ---
+
+
+def test_collector_warnings_and_truncated_are_merged():
+    driver = parse_driver({"warnings": ["at least 3 functions had no readable High Level IL"], "truncated": True})
+    assert driver.truncated and driver.warnings == ("at least 3 functions had no readable High Level IL",)
+
+
+def test_collector_truncated_alone_marks_the_result():
+    assert parse_driver({"truncated": True}).truncated
+    assert not parse_driver({"truncated": False, "warnings": []}).truncated
+
+
+def test_malformed_collector_notes_are_warned():
+    driver = parse_driver({"warnings": "oops", "truncated": "yes"})
+    assert driver.truncated and len(driver.warnings) == 2
+    driver = parse_driver({"warnings": [1, "ok"]})
+    assert driver.truncated and "ok" in driver.warnings
+
+
+def test_collector_warnings_are_bounded():
+    limits = Limits(max_warnings=2, max_name_length=8)
+    driver = parse_driver({"warnings": ["a" * 50] * 100}, limits)
+    assert len(driver.warnings) <= limits.max_warnings + 1
+    assert all(len(w) <= 80 for w in driver.warnings)

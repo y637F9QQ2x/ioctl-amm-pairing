@@ -248,3 +248,101 @@ def test_cross_join_stops_when_cancelled():
 def test_reachable_from_wrapper_still_returns_a_set():
     graph = {"a": ("b",), "b": ("c",)}
     assert reachable_from(["a"], graph, Limits()) == frozenset({"a", "b", "c"})
+
+
+# --- Regressions: no silent truncation in the cross-join ---
+
+
+def test_backward_closure_keeps_every_caller_of_a_receiver():
+    # Five initiators call one receiver; the per-node cap is 2.  The backward
+    # closure (one receiver, five initiators) must still see every caller, so
+    # every pairing is direct and the result is not truncated.
+    inits = [f"init_{k}" for k in range(5)]
+    doc = {
+        "call_sites": [{"func": f, "callee": "IoCreateFile", "flag_args": [FORCE]} for f in inits],
+        "prev_mode_refs": [{"func": "recv"}],
+        "call_graph": {f: ["recv"] for f in inits},
+    }
+    result = analyze(doc, Limits(max_edges_per_node=2))
+    assert len(result.pairings) == 5
+    assert all(p.direct for p in result.pairings)
+    assert not result.truncated
+
+
+def test_reachability_edges_dropped_at_the_node_cap_are_reported():
+    doc = {
+        "call_sites": [{"func": "A", "callee": "IoCreateFile", "flag_args": [FORCE]}],
+        "prev_mode_refs": [{"func": "R"}],
+        "call_graph": {"A": ["x", "y"]},
+        "reachability": [["A", "R"]],
+    }
+    result = analyze(doc, Limits(max_edges_per_node=2))
+    assert result.truncated
+    assert any("at least 1 edges were dropped" in w for w in result.warnings)
+
+
+def test_no_drop_warning_when_nothing_is_dropped():
+    doc = {"call_graph": {"A": ["x"]}, "reachability": [["A", "x"]]}
+    result = analyze(doc, Limits(max_edges_per_node=2))
+    assert not result.truncated and not any("dropped" in w for w in result.warnings)
+
+
+def _many_pairs_doc(n=5):
+    return {
+        "call_sites": [{"func": f"O{i}", "callee": "IoCreateFile", "flag_args": [FORCE]} for i in range(n)],
+        "prev_mode_refs": [{"func": f"D{i}"} for i in range(n)],
+    }
+
+
+def _cancel_after(calls):
+    state = {"n": 0}
+
+    def should_cancel():
+        state["n"] += 1
+        return state["n"] > calls
+
+    return should_cancel
+
+
+def test_cancel_in_the_pairing_loop_marks_the_result_partial():
+    driver = parse_driver(_many_pairs_doc())
+    # Let the reachable closure finish (one poll per queued node), then cancel.
+    polls = len(driver.functions()) + 2
+    result = cross_join(driver, find_initiators(driver), find_receivers(driver), should_cancel=_cancel_after(polls))
+    assert result.truncated
+    assert 0 < len(result.pairings) < 25
+    assert any("analysis cancelled; results are partial" in w for w in result.warnings)
+    assert any(f"at least {len(result.pairings)} pairings" in w for w in result.warnings)
+
+
+def test_cancel_in_the_reachable_closure_has_its_own_message():
+    driver = parse_driver(_many_pairs_doc())
+    result = cross_join(driver, find_initiators(driver), find_receivers(driver), should_cancel=lambda: True)
+    assert result.pairings == () and result.truncated
+    assert any("cancelled while computing the reachable-function set" in w for w in result.warnings)
+    assert not any("reached the cap" in w for w in result.warnings)
+
+
+def test_cancel_inside_a_direct_closure_is_reported():
+    # One receiver, so direct is computed by one backward closure that walks a
+    # chain; cancel fires inside it, after the reachable set is complete.
+    chain = [f"c{i}" for i in range(30)]
+    graph = {chain[i]: [chain[i + 1]] for i in range(len(chain) - 1)}
+    graph[chain[-1]] = ["recv"]
+    doc = {
+        "call_sites": [{"func": chain[0], "callee": "IoCreateFile", "flag_args": [FORCE]},
+                       {"func": "other", "callee": "IoCreateFile", "flag_args": [FORCE]}],
+        "prev_mode_refs": [{"func": "recv"}],
+        "call_graph": graph,
+    }
+    driver = parse_driver(doc)
+    polls = len(driver.functions()) + 1 + 5
+    result = cross_join(driver, find_initiators(driver), find_receivers(driver), should_cancel=_cancel_after(polls))
+    assert result.truncated
+    assert any("analysis cancelled" in w for w in result.warnings)
+    assert not any("budget" in w for w in result.warnings)
+
+
+def test_analyze_passes_should_cancel_and_reports_it():
+    result = analyze(_many_pairs_doc(), should_cancel=lambda: True)
+    assert result.truncated and any("cancelled" in w for w in result.warnings)

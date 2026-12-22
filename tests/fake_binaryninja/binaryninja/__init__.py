@@ -52,13 +52,19 @@ class HighLevelILOperation(enum.IntEnum):
     HLIL_NOP = 0
     HLIL_BLOCK = 1
     HLIL_IF = 2
+    HLIL_WHILE = 3
     HLIL_VAR = 21
     HLIL_STRUCT_FIELD = 22
+    HLIL_DEREF = 25
     HLIL_DEREF_FIELD = 26
     HLIL_CONST = 30
     HLIL_CONST_PTR = 32
     HLIL_IMPORT = 35
+    HLIL_ADD = 36
     HLIL_AND = 40
+    HLIL_SX = 63
+    HLIL_ZX = 64
+    HLIL_LOW_PART = 65
     HLIL_CALL = 66
     HLIL_CMP_E = 67
     HLIL_CMP_NE = 68
@@ -303,6 +309,8 @@ class FakeHLILInstruction:
 
     ``dest``, ``params``, ``constant`` and ``symbol`` are set when relevant; ``text`` is
     what ``str(node)`` returns (the plugin scans it for RequestorMode / PreviousMode).
+    Any other named operand of the real API (``left``, ``right``, ``src``, ``offset``,
+    ``condition``, ``expr_type``) is passed as a keyword and set as an attribute.
     """
 
     def __init__(
@@ -315,6 +323,7 @@ class FakeHLILInstruction:
         constant: Any = None,
         symbol: Any = None,
         text: str = "",
+        **fields: Any,
     ) -> None:
         self.operation = HighLevelILOperation(operation)
         self._operands = list(operands or [])
@@ -327,6 +336,8 @@ class FakeHLILInstruction:
         if symbol is not None:
             self.symbol = symbol
         self._text = text
+        for name, value in fields.items():
+            setattr(self, name, value)
 
     @property
     def operands(self) -> List[Any]:

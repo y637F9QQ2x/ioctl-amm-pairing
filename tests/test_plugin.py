@@ -15,9 +15,11 @@ def _instr(op, **kwargs):
 
 def _open_function(view, name, callee="IoCreateFileEx", flag=IO_FORCE_ACCESS_CHECK):
     func = view.add_function(0x1000 + len(view.functions) * 0x100, name)
-    const = _instr(bn.HighLevelILOperation.HLIL_CONST, constant=flag)
+    # The Options argument sits at index 13 of IoCreateFile / IoCreateFileEx.
+    params = [_instr(bn.HighLevelILOperation.HLIL_CONST, constant=0) for _ in range(13)]
+    params.append(_instr(bn.HighLevelILOperation.HLIL_CONST, constant=flag))
     dest = _instr(bn.HighLevelILOperation.HLIL_IMPORT, symbol=bn.CoreSymbol(callee))
-    call = _instr(bn.HighLevelILOperation.HLIL_CALL, operands=[dest, [const]], dest=dest, params=[const])
+    call = _instr(bn.HighLevelILOperation.HLIL_CALL, operands=[dest, list(params)], dest=dest, params=params)
     func.set_hlil(bn.HighLevelILFunction([call]))
     return func
 
@@ -105,3 +107,20 @@ def test_no_pairings_on_an_empty_view(_registered):
     view = bn.BinaryView("driver.sys")
     task = plugin.find_pairings(view)
     assert task.completed and task.result.empty
+
+
+def test_task_progress_text_follows_the_stages(_registered, monkeypatch):
+    seen = []
+    original = plugin._PairingTask._set_progress
+
+    def record(self, text):
+        seen.append(text)
+        original(self, text)
+
+    monkeypatch.setattr(plugin._PairingTask, "_set_progress", record)
+    view = bn.BinaryView("driver.sys")
+    _open_function(view, "Open")
+    _dispatch_function(view, "Dispatch")
+    task = plugin.find_pairings(view)
+    assert seen[0].startswith("reading the functions") and seen[-1] == "computing the pairing table"
+    assert task.progress == f"{plugin.TITLE}: computing the pairing table"

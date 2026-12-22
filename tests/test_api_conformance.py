@@ -30,6 +30,13 @@ _EXPECTED_HLIL = {
     "HLIL_DEREF_FIELD": 26,
     "HLIL_VAR": 21,
     "HLIL_VAR_SSA": 121,
+    "HLIL_IF": 2,
+    "HLIL_WHILE": 3,
+    "HLIL_DEREF": 25,
+    "HLIL_ADD": 36,
+    "HLIL_SX": 63,
+    "HLIL_ZX": 64,
+    "HLIL_LOW_PART": 65,
 }
 _EXPECTED_MESSAGE_ICON = {"InformationIcon": 0, "QuestionIcon": 1, "WarningIcon": 2, "ErrorIcon": 3}
 

@@ -12,9 +12,10 @@ The analysis has two halves and one artifact:
   or a related open routine whose observed flags force the open to be access-checked
   against the caller mode (`IO_FORCE_ACCESS_CHECK`, `0x01`) without also carrying
   `OBJ_FORCE_ACCESS_CHECK` (`0x400`).
-- A **Receiver** is a create or IOCTL dispatch handler that reads
-  `Irp->RequestorMode` or `ExGetPreviousMode()` and branches on it but does not
-  co-test `SL_FORCE_ACCESS_CHECK` (`0x01`) in the create IRP stack flags.
+- A **Receiver** is a function that reads the previous mode (`Irp->RequestorMode`
+  or `ExGetPreviousMode()`) without co-testing `SL_FORCE_ACCESS_CHECK` (`0x01`) in
+  the IRP stack location `Flags`. The in-tool collector does not verify that the
+  function is a create or IOCTL dispatch handler or that the read feeds a branch.
 - The **pairing table** cross-joins every reachable Initiator with every reachable
   unguarded Receiver and annotates the missing guard. A single Initiator or Receiver
   is only a primitive; the reachable pair is the chain.
@@ -53,9 +54,15 @@ Under `Settings > Access-Mode-Mismatch Pairing`:
 ## Limitations
 
 - The in-tool collection from High Level IL is a best-effort heuristic: it resolves
-  call targets by symbol or address, reads integer flag constants, recognizes
-  previous-mode reads by callee name or token text, and treats a bit test of the
-  create flags as a guard. Precise reachability and dataflow are left to the caller
+  call targets by symbol or address, reads the constant `Options` argument by its
+  position in the WDK prototype, recognizes previous-mode reads by callee name or
+  token text, and treats an `AND` or `TEST_BIT` of the `IO_STACK_LOCATION` `Flags`
+  byte as a guard. It does not resolve `OBJECT_ATTRIBUTES.Attributes` (the call
+  receives that structure by pointer), so an open that also sets
+  `OBJ_FORCE_ACCESS_CHECK` can still be listed as an Initiator. `ZwCreateFile` and
+  `NtCreateFile` take no `Options` argument and are never Initiators. Functions whose
+  High Level IL cannot be read and walk caps that are reached are logged and
+  reported as warnings, and the result is marked partial. Precise reachability and dataflow are left to the caller
   that drives the core through the orchestrator with richer analysis data.
 - Flag matching keys on the named WDK/NT header bits above. The caller supplies the
   flag integers it observed, so a driver that passes the forcing flag through a

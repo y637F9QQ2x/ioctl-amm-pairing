@@ -118,10 +118,15 @@ class _PairingTask(bn.BackgroundTaskThread):
     def _cancelled(self) -> bool:
         return bool(self.cancelled)
 
+    def _set_progress(self, text: str) -> None:
+        self.progress = f"{TITLE}: {text}"
+
     def run(self) -> None:
         try:
             self.progress = f"{TITLE}: reading the functions"
-            result = adapter.analyze_view(self.bv, _limits(), should_cancel=self._cancelled)
+            result = adapter.analyze_view(
+                self.bv, _limits(), should_cancel=self._cancelled, progress=self._set_progress
+            )
             if self._cancelled():
                 adapter.log("warn", "cancelled")
                 return

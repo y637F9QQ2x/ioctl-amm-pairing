@@ -29,12 +29,28 @@ Windows constants follow the public WDK and NT headers:
 
 The caller supplies the flag integers it observed at each call site; the
 classifier keys on these named bits, so the exact numeric values are not load
-bearing for the cross-product itself.
+bearing for the cross-product itself.  A call site carries them by position:
+``options`` is the open routine's ``Options`` (``Flags`` for the ``FltCreateFile*``
+family) argument and ``obj_attributes`` is the ``OBJECT_ATTRIBUTES.Attributes``
+value, so ``IO_FORCE_ACCESS_CHECK`` is read only from ``Options`` and
+``OBJ_FORCE_ACCESS_CHECK`` only from ``Attributes`` (see
+:data:`OPTIONS_PARAM_INDEX`).  The older ``flag_args`` list is still accepted
+for callers that already pass only those two values.
+
+A guard records which ``IO_STACK_LOCATION`` byte it tests (``field``: ``Flags``
+or ``Control``, where ``0x01`` means ``SL_PENDING_RETURNED``) and how its
+constant is encoded (``encoding``: ``mask`` for an ``AND`` mask, ``bit_index``
+for a ``TEST_BIT`` bit position).
+
+The document may also carry ``warnings`` (a list of strings) and ``truncated``
+(a bool) from the collector that built it; they are merged into the result so a
+cap the collector hit is never lost.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from types import MappingProxyType
 from typing import Any, Dict, Iterable, Iterator, List, Mapping, Optional, Sequence, Tuple
 
 from .errors import LimitError, ParseError
@@ -42,11 +58,14 @@ from .errors import LimitError, ParseError
 __all__ = (
     "CallSite",
     "DriverData",
+    "GUARD_ENCODINGS",
+    "GUARD_FIELDS",
     "Guard",
     "IO_FORCE_ACCESS_CHECK",
     "INITIATOR_CALLEES",
     "Limits",
     "OBJ_FORCE_ACCESS_CHECK",
+    "OPTIONS_PARAM_INDEX",
     "PrevModeRef",
     "SL_FORCE_ACCESS_CHECK",
     "parse_driver",
@@ -72,6 +91,26 @@ INITIATOR_CALLEES = frozenset(
         "NtCreateFile",
     }
 )
+
+#: Zero-based index of the ``Options`` (``Flags`` for ``FltCreateFile*``) parameter of each
+#: open routine that has one, from the public WDK prototypes.  ``ZwCreateFile`` and
+#: ``NtCreateFile`` take no such parameter, so ``IO_FORCE_ACCESS_CHECK`` is never derived
+#: for them.
+OPTIONS_PARAM_INDEX: Mapping[str, int] = MappingProxyType(
+    {
+        "IoCreateFile": 13,
+        "IoCreateFileEx": 13,
+        "IoCreateFileSpecifyDeviceObjectHint": 13,
+        "FltCreateFile": 13,
+        "FltCreateFileEx": 14,
+        "FltCreateFileEx2": 14,
+    }
+)
+
+#: How a guard's constant is encoded: an ``AND`` mask, or a ``TEST_BIT`` bit position.
+GUARD_ENCODINGS = ("mask", "bit_index")
+#: The ``IO_STACK_LOCATION`` byte a guard tests.
+GUARD_FIELDS = ("Flags", "Control")
 
 _U64 = (1 << 64) - 1
 
@@ -132,14 +171,24 @@ class Limits:
 class CallSite:
     """A resolved call to one of :data:`INITIATOR_CALLEES`.
 
-    ``flags`` is the tuple of integer flag constants observed at the site (the
-    ``Options`` argument and the ``OBJECT_ATTRIBUTES.Attributes`` value); the
-    classifier ORs them into one mask.
+    ``options`` is the constant ``Options`` argument and ``obj_attributes`` the
+    ``OBJECT_ATTRIBUTES.Attributes`` value, each ``None`` when unknown.  When
+    either is set the classifier reads the two bits by position.  ``flags`` is
+    the older positionless form (a caller that passes only those two values);
+    it is used only when neither positional value is set, and the classifier
+    ORs it into one mask.
     """
 
     func: str
     callee: str
     flags: Tuple[int, ...]
+    options: Optional[int] = None
+    obj_attributes: Optional[int] = None
+
+    @property
+    def positional(self) -> bool:
+        """Whether the site carries the flags by position (``options`` / ``obj_attributes``)."""
+        return self.options is not None or self.obj_attributes is not None
 
     @property
     def mask(self) -> int:
@@ -160,10 +209,23 @@ class PrevModeRef:
 
 @dataclass(frozen=True)
 class Guard:
-    """A bit test of ``IO_STACK_LOCATION.Flags`` (or ``Control``) in a handler."""
+    """A bit test of ``IO_STACK_LOCATION.Flags`` (or ``Control``) in a handler.
+
+    ``encoding`` says how ``bit_tested`` is encoded (``mask`` or ``bit_index``)
+    and ``stack_field`` which byte is tested (``Flags`` or ``Control``).
+    """
 
     func: str
     bit_tested: int
+    encoding: str = "mask"
+    stack_field: str = "Flags"
+
+    @property
+    def mask(self) -> int:
+        """The tested bits as a mask (a bit index ``n`` becomes ``1 << n``; past 63, ``0``)."""
+        if self.encoding == "bit_index":
+            return 1 << self.bit_tested if self.bit_tested < 64 else 0
+        return self.bit_tested
 
 
 @dataclass(frozen=True)
@@ -299,6 +361,10 @@ def _entry(value: Any, collector: _Collector, where: str) -> Optional[Mapping[st
     return value
 
 
+def _optional_uint(value: Any, collector: _Collector, where: str) -> Optional[int]:
+    return None if value is None else _uint(value, collector, where)
+
+
 def _flags(value: Any, limits: Limits, collector: _Collector, where: str) -> Tuple[int, ...]:
     items = value
     if items is None:
@@ -326,7 +392,19 @@ def _parse_call_sites(data: Any, limits: Limits, collector: _Collector) -> Tuple
         callee = _name(entry.get("callee"), limits, collector, f"call_sites[{index}].callee")
         if func is None or callee is None:
             continue
-        out.append(CallSite(func, callee, _flags(entry.get("flag_args"), limits, collector, f"call_sites[{index}]")))
+        options = _optional_uint(entry.get("options"), collector, f"call_sites[{index}].options")
+        obj_attributes = _optional_uint(
+            entry.get("obj_attributes"), collector, f"call_sites[{index}].obj_attributes"
+        )
+        out.append(
+            CallSite(
+                func,
+                callee,
+                _flags(entry.get("flag_args"), limits, collector, f"call_sites[{index}]"),
+                options,
+                obj_attributes,
+            )
+        )
     return tuple(out)
 
 
@@ -355,10 +433,37 @@ def _parse_guards(data: Any, limits: Limits, collector: _Collector) -> Tuple[Gua
             continue
         func = _name(entry.get("func"), limits, collector, f"guards[{index}].func")
         bit = _uint(entry.get("bit_tested"), collector, f"guards[{index}].bit_tested")
+        encoding = entry.get("encoding", "mask")
+        stack_field = entry.get("field", "Flags")
+        if encoding not in GUARD_ENCODINGS:
+            collector.warn(f"guards[{index}].encoding must be one of {', '.join(GUARD_ENCODINGS)}; skipped")
+            continue
+        if stack_field not in GUARD_FIELDS:
+            collector.warn(f"guards[{index}].field must be one of {', '.join(GUARD_FIELDS)}; skipped")
+            continue
         if func is None or bit is None:
             continue
-        out.append(Guard(func, bit))
+        out.append(Guard(func, bit, encoding, stack_field))
     return tuple(out)
+
+
+def _merge_collection_notes(mapping: Mapping[str, Any], limits: Limits, collector: _Collector) -> None:
+    """Merge the collector's own ``warnings`` / ``truncated`` into the result."""
+    raw = mapping.get("warnings")
+    if raw is not None:
+        if isinstance(raw, (str, bytes, bytearray)) or not isinstance(raw, (list, tuple)):
+            collector.warn(f"warnings: must be a list of strings, not {type(raw).__name__}")
+        else:
+            for index, message in _bounded(raw, limits.max_warnings, "warnings", collector):
+                if not isinstance(message, str):
+                    collector.warn(f"warnings[{index}]: must be a string, not {type(message).__name__}")
+                    continue
+                collector.warn(message[: limits.max_name_length])
+    flag = mapping.get("truncated")
+    if flag is not None and not isinstance(flag, bool):
+        collector.warn(f"truncated: must be a bool, not {type(flag).__name__}")
+    elif flag:
+        collector.truncated = True
 
 
 def _parse_call_graph(data: Any, limits: Limits, collector: _Collector) -> Dict[str, Tuple[str, ...]]:
@@ -471,6 +576,7 @@ def parse_driver(data: Any, limits: Optional[Limits] = None) -> DriverData:
     guards = _parse_guards(mapping.get("guards"), limits, collector)
     call_graph = _parse_call_graph(mapping.get("call_graph"), limits, collector)
     reachability = _parse_reachability(mapping.get("reachability"), limits, collector)
+    _merge_collection_notes(mapping, limits, collector)
     return DriverData(
         call_sites=call_sites,
         prev_mode_refs=prev_mode_refs,

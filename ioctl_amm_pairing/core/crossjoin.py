@@ -70,17 +70,25 @@ class AmmResult:
         return not self.pairings
 
 
-def _adjacency(driver: DriverData, limits: Limits) -> Dict[str, Tuple[str, ...]]:
-    """Call-graph adjacency merged with the reachability edges, bounded per node."""
+def _adjacency(driver: DriverData, limits: Limits) -> Tuple[Dict[str, Tuple[str, ...]], int]:
+    """Call-graph adjacency merged with the reachability edges, bounded per node.
+
+    Returns the graph and the number of distinct edges dropped at the per-node
+    cap, so the caller can report the loss instead of hiding it.
+    """
     graph: Dict[str, List[str]] = {}
     known: Dict[str, Set[str]] = {}
+    dropped = [0]
 
     def add(source: str, target: str) -> None:
         bucket = graph.setdefault(source, [])
         seen = known.setdefault(source, set())
-        if target in seen or len(bucket) >= limits.max_edges_per_node:
+        if target in seen:
             return
         seen.add(target)
+        if len(bucket) >= limits.max_edges_per_node:
+            dropped[0] += 1
+            return
         bucket.append(target)
 
     for caller, callees in driver.call_graph.items():
@@ -88,7 +96,7 @@ def _adjacency(driver: DriverData, limits: Limits) -> Dict[str, Tuple[str, ...]]
             add(caller, callee)
     for source, target in driver.reachability:
         add(source, target)
-    return {source: tuple(targets) for source, targets in graph.items()}
+    return {source: tuple(targets) for source, targets in graph.items()}, dropped[0]
 
 
 def _closure(
@@ -98,6 +106,18 @@ def _closure(
     budget: Optional[List[int]] = None,
     should_cancel: Optional[Callable[[], bool]] = None,
 ) -> Tuple[frozenset, bool]:
+    """:func:`_closure_ex` without the cancellation flag."""
+    visited, cut, _cancelled = _closure_ex(roots, graph, limits, budget, should_cancel)
+    return visited, cut
+
+
+def _closure_ex(
+    roots: Iterable[str],
+    graph: Mapping[str, Tuple[str, ...]],
+    limits: Limits,
+    budget: Optional[List[int]] = None,
+    should_cancel: Optional[Callable[[], bool]] = None,
+) -> Tuple[frozenset, bool, bool]:
     """The transitive closure of ``roots`` over ``graph`` (roots included), bounded.
 
     Returns the visited set and a ``cut`` flag that is ``True`` when the walk
@@ -107,7 +127,8 @@ def _closure(
     caller treats the flag as a truncation signal rather than silently trusting
     a short result.  ``budget`` (when given) is a one-element list decremented
     once per edge examined and shared across calls, so the total traversal work
-    is bounded no matter how many closures are taken.
+    is bounded no matter how many closures are taken.  The third value is
+    ``True`` when the walk stopped because ``should_cancel`` fired.
     """
     visited: Set[str] = set()
     queue: deque = deque()
@@ -116,11 +137,11 @@ def _closure(
             visited.add(root)
             queue.append(root)
             if len(visited) >= limits.max_graph_nodes:
-                return frozenset(visited), True
+                return frozenset(visited), True, False
     cut = False
     while queue:
         if should_cancel is not None and should_cancel():
-            return frozenset(visited), True
+            return frozenset(visited), True, True
         current = queue.popleft()
         for target in graph.get(current, ()):
             if budget is not None:
@@ -131,12 +152,12 @@ def _closure(
             if target not in visited:
                 visited.add(target)
                 if len(visited) >= limits.max_graph_nodes:
-                    return frozenset(visited), True
+                    return frozenset(visited), True, False
                 queue.append(target)
         else:
             continue
         break
-    return frozenset(visited), cut
+    return frozenset(visited), cut, False
 
 
 def reachable_from(roots, graph: Mapping[str, Tuple[str, ...]], limits: Limits) -> frozenset:
@@ -166,19 +187,24 @@ def _roots(driver: DriverData) -> List[str]:
 def reachable_set(driver: DriverData, limits: Optional[Limits] = None) -> frozenset:
     """The functions reachable from the roots (reachability endpoints, else all functions)."""
     limits = limits or Limits()
-    graph = _adjacency(driver, limits)
+    graph, _dropped = _adjacency(driver, limits)
     return _closure(_roots(driver), graph, limits)[0]
 
 
 def _reverse(graph: Mapping[str, Tuple[str, ...]], limits: Limits) -> Dict[str, Tuple[str, ...]]:
-    """The edge-reversed adjacency, bounded per node like the forward graph."""
+    """The edge-reversed adjacency.
+
+    The in-degree is not capped: the reversed graph holds exactly the forward
+    edges (already bounded per source), so a cap here would only drop edges and
+    make the backward ``direct`` answer differ from the forward one.
+    """
     rev: Dict[str, List[str]] = {}
     seen: Dict[str, Set[str]] = {}
     for source, targets in graph.items():
         for target in targets:
             bucket = rev.setdefault(target, [])
             known = seen.setdefault(target, set())
-            if source in known or len(bucket) >= limits.max_edges_per_node:
+            if source in known:
                 continue
             known.add(source)
             bucket.append(source)
@@ -204,12 +230,27 @@ def cross_join(
     conservative default (indirect) and the result is marked truncated.
     """
     limits = limits or Limits()
-    graph = _adjacency(driver, limits)
-    reachable, reach_cut = _closure(_roots(driver), graph, limits, should_cancel=should_cancel)
+    graph, dropped_edges = _adjacency(driver, limits)
+    reachable, reach_cut, reach_cancelled = _closure_ex(
+        _roots(driver), graph, limits, should_cancel=should_cancel
+    )
 
     collector_warnings: List[str] = []
     truncated = driver.truncated
-    if reach_cut:
+    if dropped_edges:
+        collector_warnings.append(
+            f"at least {dropped_edges} edges were dropped at the per-node cap of {limits.max_edges_per_node}; "
+            "reachability and the direct signal may be under-reported"
+        )
+        truncated = True
+    cancelled = reach_cancelled
+    if reach_cancelled:
+        collector_warnings.append(
+            "analysis cancelled while computing the reachable-function set; the pairing table is partial "
+            f"(at least {len(reachable)} functions considered)"
+        )
+        truncated = True
+    elif reach_cut:
         collector_warnings.append(
             f"the reachable-function set reached the cap of {limits.max_graph_nodes} functions; "
             f"the pairing table is partial (at least {len(reachable)} functions considered)"
@@ -245,12 +286,16 @@ def cross_join(
     closure_cache: Dict[str, frozenset] = {}
     budget_cut = [False]
 
+    closure_cancelled = [False]
+
     def closure(func: str) -> frozenset:
         cached = closure_cache.get(func)
         if cached is None:
-            cached, cut = _closure((func,), closure_graph, limits, budget, should_cancel)
+            cached, cut, stopped = _closure_ex((func,), closure_graph, limits, budget, should_cancel)
             closure_cache[func] = cached
-            if cut:
+            if stopped:
+                closure_cancelled[0] = True
+            elif cut:
                 budget_cut[0] = True
         return cached
 
@@ -261,14 +306,15 @@ def cross_join(
 
     pairings: List[Pairing] = []
     capped = False
-    cancelled = False
     for initiator in reach_initiators:
-        if capped:
+        if capped or cancelled or closure_cancelled[0]:
             break
         if should_cancel is not None and should_cancel():
             cancelled = True
             break
         for receiver in reach_receivers:
+            if closure_cancelled[0]:
+                break
             if len(pairings) >= limits.max_pairings:
                 collector_warnings.append(
                     f"more than {limits.max_pairings} pairings; kept at least that many"
@@ -285,10 +331,15 @@ def cross_join(
                 )
             )
 
-    if budget_cut[0] and not cancelled:
+    if budget_cut[0]:
         collector_warnings.append(
             f"the reachability budget of {limits.max_closure_work} edges was exhausted; "
             "some pairings that may have a direct path are reported as indirect"
+        )
+        truncated = True
+    if cancelled or closure_cancelled[0]:
+        collector_warnings.append(
+            f"analysis cancelled; results are partial (at least {len(pairings)} pairings)"
         )
         truncated = True
 
