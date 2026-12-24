@@ -1,11 +1,10 @@
 """Cross-join reachable Initiators to reachable vulnerable Receivers.
 
-This is the analyzer's named research artifact: the Access-Mode-Mismatch
-Initiator x Receiver pairing table.  A single forced-access-check open
-(Initiator) or a single unguarded previous-mode branch (Receiver) is only a
-primitive; the pairing of a reachable Initiator with a reachable Receiver that
-omits ``SL_FORCE_ACCESS_CHECK`` is the chain that turns a standard-user request
-into a SYSTEM-mode file operation (the CVE-2025-55680 class).
+Build the Access-Mode-Mismatch Initiator x Receiver pairing table: each
+reachable forced-access-check open (Initiator) paired with each reachable
+previous-mode read (Receiver) that omits ``SL_FORCE_ACCESS_CHECK``.  Such a pair
+can let a standard-user request become a SYSTEM-mode file operation (the
+CVE-2025-55680 class).
 
 Reachability is the transitive closure, over the call graph plus the supplied
 reachability edges, of the roots.  The roots are the endpoints of the
@@ -22,8 +21,8 @@ smaller, and the total edge-relaxation work across every closure is capped at
 ``max_closure_work``; past that cap the ``direct`` flag is left at its
 conservative default (``indirect``) for the remaining pairs.  When any cap drops
 or under-reports data the result is marked truncated, a warning is recorded, and
-counts are reported as "at least N" - a cut reachable set is never presented as
-a clean "no pairings" result.
+counts are reported as "at least N", so a cut reachable set is never presented
+as a clean "no pairings" result.
 """
 
 from __future__ import annotations
@@ -121,11 +120,10 @@ def _closure_ex(
     """The transitive closure of ``roots`` over ``graph`` (roots included), bounded.
 
     Returns the visited set and a ``cut`` flag that is ``True`` when the walk
-    stopped early - because the visited set reached ``max_graph_nodes``, because
-    the shared ``budget`` of edge relaxations ran out, or because
-    ``should_cancel`` fired.  A cut closure may under-report reachability, so the
-    caller treats the flag as a truncation signal rather than silently trusting
-    a short result.  ``budget`` (when given) is a one-element list decremented
+    stopped early: the visited set reached ``max_graph_nodes``, the shared
+    ``budget`` of edge relaxations ran out, or ``should_cancel`` fired.  A cut
+    closure may under-report reachability, so the caller treats the flag as a
+    truncation signal rather than silently trusting a short result.  ``budget`` (when given) is a one-element list decremented
     once per edge examined and shared across calls, so the total traversal work
     is bounded no matter how many closures are taken.  The third value is
     ``True`` when the walk stopped because ``should_cancel`` fired.

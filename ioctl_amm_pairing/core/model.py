@@ -298,7 +298,7 @@ def _as_list(value: Any, where: str, collector: _Collector) -> Optional[Sequence
 
     Unlike :func:`_require_list` (used for the top-level list keys, where a wrong
     container type is a document-level error), this is for a single entry's
-    nested list - a call-graph node's edge list.  A wrong type there is one
+    nested list (a call-graph node's edge list).  A wrong type there is one
     malformed entry, so it is skipped with a warning and the rest of the document
     is kept, matching how every other per-entry defect is handled.
     """

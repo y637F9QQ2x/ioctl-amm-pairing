@@ -13,7 +13,7 @@ is kept for the report but excluded from the cross-product.  Only a test of the
 ``Flags`` byte counts (``0x01`` in ``Control`` is ``SL_PENDING_RETURNED``), and
 only a narrow mask that includes the bit: ``0x01``, or a mask within the 8-bit
 ``Flags`` byte that is not an all-ones width mask (``0x03``, ``0x07`` ... ``0xff``)
-such as the zero-extension and normalization masks HLIL is full of.  A wider
+such as the zero-extension and normalization masks HLIL emits.  A wider
 mask (``0xffffffff``, ``0x7fffffff``) never counts.  A ``TEST_BIT`` guard's
 constant is a bit position, so bit ``0`` is the ``SL_FORCE_ACCESS_CHECK`` test.
 """
