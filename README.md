@@ -1,15 +1,19 @@
 # Access-Mode-Mismatch Pairing
 
-A Binary Ninja helper that hunts the Access-Mode-Mismatch (AMM) local privilege
-escalation class in Windows kernel drivers: a standard-user request that a driver
-turns into a SYSTEM-mode file operation because a forced-access-check file open and
-an unguarded previous-mode dispatch branch live in the same reachable driver (the
-CVE-2025-55680 class of I/O-manager logic bugs).
+Access-Mode-Mismatch Pairing reads the High Level IL of a Windows kernel driver
+open in Binary Ninja and shows, as a Markdown report, every pair of an Initiator
+and a Receiver (defined below) it finds. Each pair is a candidate for the
+Access-Mode-Mismatch (AMM) local privilege escalation class, the CVE-2025-55680
+class of I/O-manager logic bugs, in which a standard-user request becomes a
+SYSTEM-mode file operation. The bug needs both halves in the same driver: a file
+open that forces an access check against the caller mode, and a previous-mode read
+that does not test `SL_FORCE_ACCESS_CHECK`.
 
-The analysis has two halves and one artifact:
+The report uses these terms:
 
-- An **Initiator** is a call to `IoCreateFile`, `IoCreateFileEx`, `FltCreateFileEx2`
-  or a related open routine whose observed flags force the open to be access-checked
+- An **Initiator** is a call to `IoCreateFile`, `IoCreateFileEx`,
+  `IoCreateFileSpecifyDeviceObjectHint`, `FltCreateFile`, `FltCreateFileEx` or
+  `FltCreateFileEx2` whose observed flags force the open to be access-checked
   against the caller mode (`IO_FORCE_ACCESS_CHECK`, `0x01`) without also carrying
   `OBJ_FORCE_ACCESS_CHECK` (`0x400`).
 - A **Receiver** is a function that reads the previous mode (`Irp->RequestorMode`
@@ -17,8 +21,9 @@ The analysis has two halves and one artifact:
   the IRP stack location `Flags`. The in-tool collector does not verify that the
   function is a create or IOCTL dispatch handler or that the read feeds a branch.
 - The **pairing table** cross-joins every reachable Initiator with every reachable
-  unguarded Receiver and annotates the missing guard. A single Initiator or Receiver
-  is only a primitive; the reachable pair is the chain.
+  unguarded Receiver and annotates the missing guard. The report lists these
+  candidate pairings first, each marked with whether a direct call path connects
+  the two, then every Initiator, then every Receiver marked guarded or unguarded.
 
 ## Installation
 
@@ -31,15 +36,15 @@ Open a driver and run:
 
 - `Plugins > Access-Mode-Mismatch Pairing > Find Access-Mode-Mismatch Pairings` -
   walks every function's High Level IL, collects the forced-access-check opens, the
-  previous-mode branches, the access-check guards and the call graph, computes the
+  previous-mode reads, the access-check guards and the call graph, computes the
   Initiator by Receiver pairing table, and shows it as a report (and logs a summary).
   The command runs as a cancellable background task.
 
-The pure analysis core is independent of Binary Ninja and is also exposed as an
-orchestrator tool (`ioctl_amm_pairing`) that runs on a `driver` analysis document a
-caller supplies directly: a mapping with `call_sites`, `prev_mode_refs`, `guards`,
-`call_graph` and `reachability`. With no `reachability` the core treats every
-function as reachable and the pairing cap bounds the table.
+The analysis core does not import Binary Ninja.
+[bn-orchestrator-mcp](https://github.com/y637F9QQ2x/bn-orchestrator-mcp) runs it
+through its `ioctl_amm_pairing` adapter as the `ioctl-amm-pairing.find_pairings`
+tool, on a `driver` analysis document that a caller supplies: a mapping with
+`call_sites`, `prev_mode_refs`, `guards`, `call_graph` and `reachability`.
 
 ## Settings
 
@@ -62,13 +67,13 @@ Under `Settings > Access-Mode-Mismatch Pairing`:
   `OBJ_FORCE_ACCESS_CHECK` can still be listed as an Initiator. `ZwCreateFile` and
   `NtCreateFile` take no `Options` argument and are never Initiators. Functions whose
   High Level IL cannot be read and walk caps that are reached are logged and
-  reported as warnings, and the result is marked partial. Precise reachability and dataflow are left to the caller
-  that drives the core through the orchestrator with richer analysis data.
+  reported as warnings, and the result is marked partial.
 - Flag matching keys on the named WDK/NT header bits above. The caller supplies the
   flag integers it observed, so a driver that passes the forcing flag through a
   variable the collector cannot fold to a constant is not classified as an Initiator.
-- Reachability without supplied edges is "every function"; the result then depends on
-  the pairing cap, and the report marks the counts as lower bounds.
+- The command supplies no `reachability` edges, so the core treats every function as
+  reachable and the pairing cap bounds the table. An orchestrator caller can supply
+  `reachability` edges from its own reachability or dataflow analysis.
 
 ## Prior art
 
@@ -105,7 +110,7 @@ Opt-in environment variables (the default suite needs none):
 | Variable | Effect |
 | --- | --- |
 | `IOCTL_AMM_PAIRING_BN_API` | Path to an installed Binary Ninja `python` directory; the API conformance test then compares the fake against it instead of skipping. |
-| `IOCTL_AMM_PAIRING_PERF` | Reserved opt-in for wall-clock timing assertions. The default suite asserts the analyzer's bounds functionally (bounded counts and lower-bound reporting) and runs no timing budget. |
+| `IOCTL_AMM_PAIRING_PERF` | Gates wall-clock timing assertions. No test in this release has one; `tests/test_engineering_rules.py` requires any timing assertion to check this variable. |
 
 ## License
 
