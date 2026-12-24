@@ -328,7 +328,7 @@ def test_bounded_iterator_examines_at_most_the_cap():
 
 
 def test_max_document_bytes_is_gone():
-    # The dead/misleading byte cap was removed; no field claims a byte limit.
+    # No Limits field claims a byte limit.
     assert not hasattr(Limits(), "max_document_bytes")
 
 

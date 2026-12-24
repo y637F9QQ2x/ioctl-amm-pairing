@@ -181,12 +181,11 @@ def test_cut_reachable_set_is_not_a_silent_all_clear():
 
 
 def test_closure_work_is_bounded_regardless_of_initiator_count():
-    # A dense core plus many initiators each pointing into it is the pathological
-    # shape: the old code ran one full BFS per distinct initiator (O(inits * E)).
-    # The shared closure budget must cap the total edge work.  We assert that
-    # functionally, through a tiny budget, not by a clock (per the suite's
-    # no-time-assert rule): the run still completes, every pairing is produced,
-    # and the exhausted budget is reported rather than silently hidden.
+    # A dense core plus many initiators each pointing into it is the worst case:
+    # one full BFS per distinct initiator would cost O(inits * E).  The shared
+    # closure budget caps the total edge work.  The test checks the cap through a
+    # tiny budget, not a clock: the run still completes, every pairing is
+    # produced, and the exhausted budget is reported as a warning.
     core = [f"c_{i}" for i in range(40)]
     cg = {n: [c for c in core if c != n] for n in core}
     cg["c_0"].append("recv")
@@ -207,7 +206,7 @@ def test_closure_work_is_bounded_regardless_of_initiator_count():
 
 
 def test_smaller_side_keeps_direct_accurate_for_many_initiators_one_receiver():
-    # The finding's exact shape (many initiators, one receiver in the core).
+    # Many initiators, one receiver in the core.
     # With the backward-from-receiver closure this needs a single traversal and
     # the direct flag stays correct under a generous budget.
     core = [f"c_{i}" for i in range(20)]

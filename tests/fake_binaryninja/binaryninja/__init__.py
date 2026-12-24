@@ -18,7 +18,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 FAKE = True
 
 
-# ---------------------------------------------------------------------- enums
+# Enums
 
 
 class MessageBoxButtonSet(enum.IntEnum):
@@ -74,7 +74,7 @@ class HighLevelILOperation(enum.IntEnum):
     HLIL_CALL_SSA = 126
 
 
-# -------------------------------------------------------------------- logging
+# Logging
 
 log_messages: List[Tuple[str, str, str]] = []
 """``(level, logger name, text)`` for every message logged."""
@@ -105,7 +105,7 @@ def logs(level: Optional[str] = None, contains: str = "") -> List[str]:
     return [text for lvl, _, text in log_messages if (level is None or lvl == level) and contains in text]
 
 
-# ----------------------------------------------------------- UI and threads
+# UI and threads
 
 _state: Dict[str, Any] = {"ui": True}
 
@@ -123,7 +123,7 @@ def execute_on_main_thread_and_wait(func: Callable[[], Any]) -> None:
     func()
 
 
-# --------------------------------------------------------- interaction
+# Interaction
 
 message_boxes: List[Dict[str, Any]] = []
 
@@ -138,7 +138,7 @@ def show_message_box(
     return MessageBoxButtonResult.OKButton
 
 
-# ------------------------------------------------------------- PluginCommand
+# PluginCommand
 
 
 class PluginCommand:
@@ -188,7 +188,7 @@ class PluginCommand:
         cls.registered.clear()
 
 
-# ------------------------------------------------------------------ Settings
+# Settings
 
 
 class Settings:
@@ -261,7 +261,7 @@ class Settings:
         cls.values.clear()
 
 
-# ----------------------------------------------------------- background tasks
+# Background tasks
 
 
 class BackgroundTaskThread:
@@ -301,7 +301,7 @@ class BackgroundTaskThread:
         pass
 
 
-# ------------------------------------------------------------- High Level IL
+# High Level IL
 
 
 class FakeHLILInstruction:
@@ -356,7 +356,7 @@ class FakeHLILFunction:
         return list(self._instructions)
 
 
-# ---------------------------------------------------------------- symbols
+# Symbols
 
 
 class CoreSymbol:
@@ -373,7 +373,7 @@ class CoreSymbol:
         return self._short
 
 
-# ---------------------------------------------------------------- functions
+# Functions
 
 
 class FakeFunction:
@@ -402,7 +402,7 @@ class FakeFunction:
         return f"<func {self._name}@{self.start:#x}>"
 
 
-# -------------------------------------------------------------- binary views
+# Binary views
 
 
 class FakeBinaryView:

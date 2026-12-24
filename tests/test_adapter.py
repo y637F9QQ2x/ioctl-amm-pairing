@@ -188,7 +188,7 @@ def test_ui_enabled_reflects_core_state():
     assert adapter.ui_enabled() is False
 
 
-# --- Regressions: Options by position (B-B1) ---
+# --- Regressions: Options read by position ---
 
 
 def _dispatch(view, start=0x5000, name="Dispatch", extra=()):
@@ -255,7 +255,7 @@ def test_zwcreatefile_with_odd_arguments_is_never_an_initiator():
     assert adapter.analyze_view(view).initiators == ()
 
 
-# --- Regressions: guards tied to IO_STACK_LOCATION.Flags (B-B2, B-B3) ---
+# --- Regressions: guards tied to IO_STACK_LOCATION.Flags ---
 
 
 def _receiver_guarded(*statements):
@@ -335,7 +335,7 @@ def test_test_bit_on_an_unrelated_value_is_not_a_guard():
     assert not _receiver_guarded(_test_bit(_instr(_OP.HLIL_VAR, text="result"), 0))
 
 
-# --- Regressions: caps and unreadable HLIL are reported (B-B4) ---
+# --- Regressions: caps and unreadable HLIL are reported ---
 
 
 def test_unreadable_hlil_is_warned_and_truncated():
@@ -405,7 +405,7 @@ def test_statement_bodies_are_not_walked_twice():
     assert len(data["guards"]) == 1
 
 
-# --- Regressions: progress reporting (B-B5) ---
+# --- Regressions: progress reporting ---
 
 
 def test_collect_reports_progress():
