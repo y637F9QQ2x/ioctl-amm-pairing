@@ -92,6 +92,8 @@ _CONTAINER_EXPRS = {
     "HLIL_FOR_SSA": ("condition",),
     "HLIL_SWITCH": ("condition",),
 }
+#: Stores whose ``dest`` is a written location, not a read.
+_ASSIGN_OPS = frozenset({"HLIL_ASSIGN", "HLIL_ASSIGN_MEM_SSA"})
 
 
 def log(level: str, message: str) -> None:
@@ -366,6 +368,11 @@ def _visit(
     if op in _CONTAINER_OPS:
         # The bodies are separate statements in hlil.instructions; walk only the expressions.
         children = [_safe(lambda n=attr: getattr(node, n)) for attr in _CONTAINER_EXPRS.get(op, ())]
+    elif op in _ASSIGN_OPS and _op_name(_safe(lambda: node.dest)):
+        # A store such as ``Irp->RequestorMode = 0`` (a driver building its own IRP) is
+        # not a previous-mode read: walk only the destination's address operands and
+        # the source, never the destination node itself.
+        children = _children(_safe(lambda: node.dest), caps) + [_safe(lambda: node.src)]
     else:
         children = _children(node, caps)
     for child in children:

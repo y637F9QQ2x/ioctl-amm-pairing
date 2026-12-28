@@ -53,6 +53,7 @@ class HighLevelILOperation(enum.IntEnum):
     HLIL_BLOCK = 1
     HLIL_IF = 2
     HLIL_WHILE = 3
+    HLIL_ASSIGN = 17
     HLIL_VAR = 21
     HLIL_STRUCT_FIELD = 22
     HLIL_DEREF = 25
@@ -70,6 +71,7 @@ class HighLevelILOperation(enum.IntEnum):
     HLIL_CMP_NE = 68
     HLIL_TEST_BIT = 77
     HLIL_TAILCALL = 81
+    HLIL_ASSIGN_MEM_SSA = 117
     HLIL_VAR_SSA = 121
     HLIL_CALL_SSA = 126
 

@@ -37,6 +37,8 @@ _EXPECTED_HLIL = {
     "HLIL_SX": 63,
     "HLIL_ZX": 64,
     "HLIL_LOW_PART": 65,
+    "HLIL_ASSIGN": 17,
+    "HLIL_ASSIGN_MEM_SSA": 117,
 }
 _EXPECTED_MESSAGE_ICON = {"InformationIcon": 0, "QuestionIcon": 1, "WarningIcon": 2, "ErrorIcon": 3}
 

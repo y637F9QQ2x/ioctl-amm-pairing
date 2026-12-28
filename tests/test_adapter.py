@@ -118,6 +118,42 @@ def test_collect_detects_prev_mode_field_read():
     assert data["prev_mode_refs"][0]["func"] == "Dispatch"
 
 
+def test_store_to_requestor_mode_is_not_a_prev_mode_read():
+    """``Irp->RequestorMode = 0`` in a function that builds its own IRP is a write, not a read."""
+    view = bn.BinaryView("driver.sys")
+    func = view.add_function(0x1000, "BuildIrp")
+    irp = _instr(_OP.HLIL_VAR, text="Irp")
+    dest = _instr(_OP.HLIL_DEREF_FIELD, operands=[irp], src=irp, offset=0x40, text="Irp->RequestorMode")
+    zero = _const(0)
+    store = _instr(_OP.HLIL_ASSIGN, operands=[dest, zero], dest=dest, src=zero, text="Irp->RequestorMode = 0")
+    func.set_hlil(bn.HighLevelILFunction([store]))
+    data = adapter.collect_driver_data(view)
+    assert data["prev_mode_refs"] == []
+
+
+def test_store_whose_source_reads_requestor_mode_is_a_read():
+    view = bn.BinaryView("driver.sys")
+    func = view.add_function(0x1000, "Dispatch")
+    mode = _instr(_OP.HLIL_VAR, text="mode")
+    read = _instr(_OP.HLIL_DEREF_FIELD, text="Irp->RequestorMode")
+    store = _instr(_OP.HLIL_ASSIGN, operands=[mode, read], dest=mode, src=read, text="mode = Irp->RequestorMode")
+    func.set_hlil(bn.HighLevelILFunction([store]))
+    data = adapter.collect_driver_data(view)
+    assert data["prev_mode_refs"] == [{"func": "Dispatch", "addr": 0x1000}]
+
+
+def test_call_inside_a_store_destination_address_is_still_collected():
+    view = bn.BinaryView("driver.sys")
+    func = view.add_function(0x1000, "Dispatch")
+    call = _call("ExGetPreviousMode")
+    dest = _instr(_OP.HLIL_DEREF, operands=[call], src=call, text="*ExGetPreviousMode()")
+    zero = _const(0)
+    store = _instr(_OP.HLIL_ASSIGN, operands=[dest, zero], dest=dest, src=zero)
+    func.set_hlil(bn.HighLevelILFunction([store]))
+    data = adapter.collect_driver_data(view)
+    assert data["prev_mode_refs"] == [{"func": "Dispatch", "addr": 0x1000}]
+
+
 def test_collect_detects_guard_bit_tests():
     view = bn.BinaryView("driver.sys")
     func = view.add_function(0x1000, "Dispatch")

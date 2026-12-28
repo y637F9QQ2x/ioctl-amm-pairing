@@ -160,7 +160,7 @@ COMMANDS: Tuple[Tuple[str, str, str, Callable[..., Any], Callable[..., bool]], .
     (
         "register",
         MENU + "Find Access-Mode-Mismatch Pairings",
-        "Pair forced-access-check file opens with dispatch handlers that trust the requestor mode without "
+        "Pair forced-access-check file opens with functions that read the requestor mode without "
         "co-testing SL_FORCE_ACCESS_CHECK",
         find_pairings,
         _valid_view,
